@@ -1,0 +1,588 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAT DASH 3.1</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;padding:16px;text-align:center;
+ background:#09091b;color:white;
+ font-family:Arial,sans-serif
+}
+h1{color:#ffe45e;text-shadow:0 0 14px orange}
+.panel{
+ display:flex;justify-content:center;
+ flex-wrap:wrap;gap:8px;margin:14px
+}
+.stat{
+ background:#25254e;padding:10px 16px;
+ border-radius:12px;min-width:85px
+}
+.stat strong{
+ display:block;color:#ffe45e;
+ font-size:22px;margin-top:4px
+}
+#game{
+ display:block;width:min(850px,100%);
+ height:auto;margin:12px auto;
+ border:3px solid #b36bff;
+ border-radius:15px;
+ background:#17134d;
+ touch-action:manipulation
+}
+button,select{
+ padding:12px 18px;margin:6px;
+ border:0;border-radius:10px;
+ font-size:16px;font-weight:bold
+}
+button{background:#ffe45e;cursor:pointer}
+select{background:#29234e;color:white}
+#powerStatus{min-height:22px;color:#70f7ff}
+#challenge{
+ max-width:850px;margin:18px auto;
+ background:#25254e;padding:14px;
+ border-radius:12px
+}
+</style>
+</head>
+<body>
+
+<h1>🐱 CAT DASH 3.1 🚀</h1>
+<p>COSMIC ADVENTURE EDITION</p>
+
+<div class="panel">
+ <div class="stat">SCORE<strong id="score">0</strong></div>
+ <div class="stat">BEST<strong id="best">0</strong></div>
+ <div class="stat">FISH<strong id="fish">0</strong></div>
+ <div class="stat">LIVES<strong id="lives">❤️❤️</strong></div>
+ <div class="stat">WORLD<strong id="world">EARTH</strong></div>
+</div>
+
+<p>Difficulty:
+<select id="difficulty">
+<option value="easy">Easy</option>
+<option value="normal" selected>Normal</option>
+<option value="insane">Insane</option>
+</select>
+</p>
+
+<canvas id="game" width="850" height="350"></canvas>
+
+<button id="start">▶ START ADVENTURE</button>
+<button id="pause">⏸ PAUSE</button>
+
+<p id="powerStatus">Collect power-ups to become stronger!</p>
+<p>SPACE / UP ARROW / CLICK / TAP TO JUMP</p>
+
+<div id="challenge">
+<h2>🏆 ADVENTURE MISSION</h2>
+<p>Survive for 60 seconds and collect 15 fish!</p>
+<p id="progress">Mission not completed.</p>
+</div>
+
+<script>
+(() => {
+"use strict";
+
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const $=id=>document.getElementById(id);
+
+const W=850,H=350,GROUND=300;
+
+const settings={
+ easy:{speed:280,jump:650,gap:1.8},
+ normal:{speed:340,jump:690,gap:1.45},
+ insane:{speed:410,jump:720,gap:1.2}
+};
+
+let state="ready";
+let score=0,fish=0,elapsed=0,lives=2;
+let y=0,vy=0;
+let obstacles=[],bonuses=[];
+let spawn=1,bonusSpawn=2;
+let magnet=0,speedBoost=0,mushroom=0;
+let monsterX=900,last=0,frame=0;
+let paradiseTimer=0,difficulty="normal";
+let best=0;
+
+try{
+ best=Number(localStorage.getItem("catDash3Best"))||0;
+}catch(e){}
+
+$("best").textContent=best;
+
+function updateUI(){
+ $("score").textContent=score;
+ $("fish").textContent=fish;
+ $("best").textContent=best;
+ $("lives").textContent="❤️".repeat(lives);
+ $("world").textContent=
+ state==="paradise"?"PARADISE":
+ elapsed>=20?"SPACE":"EARTH";
+}
+
+function txt(t,x,y,size=24,color="white"){
+ ctx.font="bold "+size+"px Arial";
+ ctx.textAlign="center";
+ ctx.fillStyle=color;
+ ctx.fillText(t,x,y);
+}
+
+function circle(x,y,r,color){
+ ctx.fillStyle=color;
+ ctx.beginPath();
+ ctx.arc(x,y,r,0,Math.PI*2);
+ ctx.fill();
+}
+
+function drawBackground(){
+ const paradise=state==="paradise";
+ const space=elapsed>=20&&!paradise;
+
+ const g=ctx.createLinearGradient(0,0,0,H);
+
+ if(paradise){
+  g.addColorStop(0,"#ff9be5");
+  g.addColorStop(1,"#ffe9a6");
+ }else if(space){
+  g.addColorStop(0,"#080321");
+  g.addColorStop(1,"#302078");
+ }else{
+  g.addColorStop(0,"#101b50");
+  g.addColorStop(1,"#5b2780");
+ }
+
+ ctx.fillStyle=g;
+ ctx.fillRect(0,0,W,H);
+
+ for(let i=0;i<65;i++){
+  let sx=(i*137-frame*(space?.35:.12))%W;
+  if(sx<0)sx+=W;
+  circle(sx,(i*53)%260,1.5,"white");
+ }
+
+ if(space){
+  circle(650,90,48,"#8c6bff");
+  circle(170,175,25,"#35d9c8");
+ }else if(paradise){
+  for(let i=0;i<7;i++){
+   circle(i*145,100+(i%2)*35,28,"#fff5ff");
+  }
+  txt("🌈",425,245,90);
+ }else{
+  ctx.fillStyle="#292052";
+  ctx.beginPath();
+  ctx.moveTo(0,GROUND);
+  for(let x=0;x<=W;x+=100){
+   ctx.lineTo(x,190+(x%3)*15);
+  }
+  ctx.lineTo(W,GROUND);
+  ctx.fill();
+ }
+
+ ctx.fillStyle=paradise?"#ffcb79":
+ space?"#4935a1":"#15b98a";
+
+ ctx.fillRect(0,GROUND,W,50);
+ ctx.fillStyle="white";
+ ctx.fillRect(0,GROUND,W,5);
+}
+
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ drawBackground();
+
+ for(const o of obstacles){
+  if(o.type==="spike"){
+   ctx.fillStyle="#ff315c";
+   ctx.beginPath();
+   ctx.moveTo(o.x,GROUND);
+   ctx.lineTo(o.x+20,GROUND-o.h);
+   ctx.lineTo(o.x+40,GROUND);
+   ctx.closePath();
+   ctx.fill();
+   ctx.strokeStyle="white";
+   ctx.stroke();
+  }else if(o.type==="flying"){
+   txt("👾",o.x+20,o.y+32,36);
+  }else{
+   ctx.fillStyle=o.type==="double"?
+   "#e52b68":"#ff593e";
+   ctx.fillRect(o.x,GROUND-o.h,o.width,o.h);
+   ctx.strokeStyle="white";
+   ctx.strokeRect(o.x,GROUND-o.h,o.width,o.h);
+  }
+ }
+
+ const icons={
+  fish:"🐟",magnet:"🧲",
+  speed:"⚡",mushroom:"🍄"
+ };
+
+ for(const b of bonuses){
+  txt(icons[b.type],b.x+17,b.y+25,29);
+ }
+
+ if(state!=="ready"&&state!=="gameover"){
+  if(magnet>0){
+   circle(120,GROUND-y-25,32,"rgba(255,220,60,.2)");
+  }
+  txt("🐱",120,GROUND-y-8,43);
+  if(speedBoost>0){
+   txt("💨",95,GROUND-y-30,20);
+  }
+ }
+
+ if(state==="playing"&&elapsed>35){
+  txt("👾",monsterX,GROUND-5,48);
+ }
+
+ if(state==="ready"){
+  txt("🐱 CAT DASH 3.1",425,125,38,"#ffe45e");
+  txt("PRESS START TO ADVENTURE",425,180,20);
+ }
+
+ if(state==="paradise"){
+  txt("☁️ WELCOME TO PARADISE ☁️",425,105,29);
+  txt("✨ SECOND CHANCE! ✨",425,165,24);
+  txt("Returning to adventure...",425,215,19);
+ }
+
+ if(state==="paused"){
+  txt("⏸ PAUSED",425,160,38);
+ }
+
+ if(state==="gameover"){
+  txt("💥 GAME OVER!",425,125,38,"#ffe45e");
+  txt("FINAL SCORE: "+score,425,180,23);
+  txt("PRESS PLAY AGAIN",425,225,18);
+ }
+}
+
+function spawnObstacle(){
+ const types=["spike","block","double","flying"];
+ let type=types[Math.floor(Math.random()*types.length)];
+
+ if(elapsed<12&&type==="flying"){
+  type="spike";
+ }
+
+ const h=type==="spike"?45:
+ type==="block"?65:
+ type==="double"?75:38;
+
+ obstacles.push({
+  x:W+20,
+  type,
+  h,
+  width:type==="double"?75:40,
+  y:type==="flying"?190:GROUND-h
+ });
+}
+
+function spawnBonus(){
+ const types=["fish","fish","magnet","speed","mushroom"];
+
+ bonuses.push({
+  x:W+20,
+  y:105+Math.random()*115,
+  type:types[Math.floor(Math.random()*types.length)]
+ });
+}
+
+function hit(a,b){
+ return a.x+a.w>b.x&&
+ a.x<b.x+b.w&&
+ a.y+a.h>b.y&&
+ a.y<b.y+b.h;
+}
+
+function collect(type){
+ if(type==="fish"){
+  fish++;
+  score+=5;
+ }
+ if(type==="magnet"){
+  magnet=8;
+  $("powerStatus").textContent="🧲 FISH MAGNET!";
+ }
+ if(type==="speed"){
+  speedBoost=7;
+  $("powerStatus").textContent="⚡ SUPER SPEED!";
+ }
+ if(type==="mushroom"){
+  mushroom=9;
+  $("powerStatus").textContent="🍄 SUPER JUMP!";
+ }
+ updateUI();
+}
+
+function die(){
+ if(state!=="playing")return;
+
+ if(lives===2){
+  lives=1;
+  state="paradise";
+  paradiseTimer=3.5;
+  obstacles=[];
+  bonuses=[];
+  $("powerStatus").textContent=
+  "☁️ PARADISE! YOUR SECOND CHANCE!";
+ }else{
+  lives=0;
+  endGame();
+ }
+
+ updateUI();
+}
+
+function endGame(){
+ state="gameover";
+
+ if(score>best){
+  best=score;
+  try{
+   localStorage.setItem("catDash3Best",best);
+  }catch(e){}
+ }
+
+ $("powerStatus").textContent="Adventure finished!";
+
+ $("progress").textContent=
+ elapsed>=60&&fish>=15?
+ "🏆 MISSION COMPLETE!":
+ "Keep exploring and try again!";
+
+ updateUI();
+}
+
+function start(){
+ state="playing";
+
+ score=0;
+ fish=0;
+ elapsed=0;
+ lives=2;
+
+ y=0;
+ vy=0;
+
+ obstacles=[];
+ bonuses=[];
+
+ spawn=1;
+ bonusSpawn=2;
+
+ magnet=0;
+ speedBoost=0;
+ mushroom=0;
+
+ monsterX=900;
+ frame=0;
+
+ difficulty=$("difficulty").value;
+
+ $("start").textContent="↻ RESTART";
+ $("pause").textContent="⏸ PAUSE";
+
+ $("powerStatus").textContent="Adventure started! 🚀";
+ $("progress").textContent="Mission in progress!";
+
+ updateUI();
+}
+
+function jump(){
+ if(state!=="playing"||y>.5)return;
+
+ vy=settings[difficulty].jump*
+ (mushroom>0?1.5:1);
+}
+
+function update(dt){
+ if(state==="paradise"){
+  paradiseTimer-=dt;
+
+  if(paradiseTimer<=0){
+   state="playing";
+   obstacles=[];
+   bonuses=[];
+   spawn=1;
+   bonusSpawn=1;
+   $("powerStatus").textContent=
+   "🚀 Welcome back, adventurer!";
+  }
+
+  updateUI();
+  return;
+ }
+
+ if(state!=="playing")return;
+
+ elapsed+=dt;
+ frame++;
+
+ const setting=settings[difficulty];
+
+ let speed=setting.speed+
+ Math.floor(elapsed/10)*25;
+
+ if(speedBoost>0){
+  speed*=1.65;
+  speedBoost=Math.max(0,speedBoost-dt);
+ }
+
+ magnet=Math.max(0,magnet-dt);
+ mushroom=Math.max(0,mushroom-dt);
+
+ // Jump physics
+ y+=vy*dt;
+ vy-=1900*dt;
+
+ if(y<0){
+  y=0;
+  vy=0;
+ }
+
+ // Obstacles
+ spawn-=dt;
+
+ if(spawn<=0){
+  spawnObstacle();
+  spawn=Math.max(.85,setting.gap-elapsed*.001)
+  +Math.random()*.4;
+ }
+
+ const catBox={
+  x:107,
+  y:GROUND-y-40,
+  w:28,
+  h:36
+ };
+
+ for(let i=obstacles.length-1;i>=0;i--){
+  const o=obstacles[i];
+  o.x-=speed*dt;
+
+  const box={
+   x:o.x+5,
+   y:o.type==="flying"?o.y:GROUND-o.h,
+   w:o.width-10,
+   h:o.h
+  };
+
+  if(hit(catBox,box)){
+   die();
+   return;
+  }
+
+  if(o.x<-100){
+   obstacles.splice(i,1);
+   score++;
+  }
+ }
+
+ // Bonuses
+ bonusSpawn-=dt;
+
+ if(bonusSpawn<=0){
+  spawnBonus();
+  bonusSpawn=3+Math.random()*2;
+ }
+
+ for(let i=bonuses.length-1;i>=0;i--){
+  const b=bonuses[i];
+  b.x-=speed*dt;
+
+  if(magnet>0&&b.type==="fish"){
+   const dx=120-b.x;
+   const dy=GROUND-y-20-b.y;
+
+   if(Math.abs(dx)<230&&Math.abs(dy)<180){
+    b.x+=dx*dt*2.5;
+    b.y+=dy*dt*2.5;
+   }
+  }
+
+  if(hit(catBox,{
+   x:b.x,y:b.y,w:35,h:35
+  })){
+   collect(b.type);
+   bonuses.splice(i,1);
+   continue;
+  }
+
+  if(b.x<-60){
+   bonuses.splice(i,1);
+  }
+ }
+
+ // Monster chase
+ if(elapsed>35){
+  monsterX-=dt*(18+elapsed*.2);
+
+  if(monsterX<110){
+   die();
+   return;
+  }
+ }
+
+ $("progress").textContent=
+ elapsed>=60&&fish>=15?
+ "🏆 MISSION COMPLETE!":
+ "Survive "+Math.max(0,Math.ceil(60-elapsed))+
+ "s | Fish: "+fish+"/15";
+
+ updateUI();
+}
+
+// One permanent animation loop.
+function loop(now){
+ if(!last)last=now;
+
+ const dt=Math.min((now-last)/1000,.04);
+ last=now;
+
+ update(dt);
+ draw();
+
+ requestAnimationFrame(loop);
+}
+
+function pause(){
+ if(state==="playing"){
+  state="paused";
+  $("pause").textContent="▶ RESUME";
+ }else if(state==="paused"){
+  state="playing";
+  last=performance.now();
+  $("pause").textContent="⏸ PAUSE";
+ }
+}
+
+$("start").addEventListener("click",start);
+$("pause").addEventListener("click",pause);
+
+document.addEventListener("keydown",e=>{
+ if(e.code==="Space"||e.code==="ArrowUp"){
+  e.preventDefault();
+  if(!e.repeat)jump();
+ }
+});
+
+canvas.addEventListener("pointerdown",e=>{
+ e.preventDefault();
+ jump();
+});
+
+updateUI();
+draw();
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
